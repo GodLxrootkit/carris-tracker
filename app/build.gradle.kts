@@ -58,8 +58,8 @@ android {
         applicationId = "pt.carrismetropolitana.tracker"
         minSdk = 24
         targetSdk = 35
-        versionCode = 309
-        versionName = "3.0.5"
+        versionCode = 310
+        versionName = "3.0.6"
     }
 
     signingConfigs {
