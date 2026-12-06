@@ -18,6 +18,9 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      # restore-keys matters: the key hashes every *.gradle* file and the weekly release bumps the
+      # version in app/build.gradle.kts, so without it every week starts with an empty cache.
+      # A warm cache also means the Robolectric runtime jars never have to be downloaded mid-test.
       - name: Cache Gradle
         uses: actions/cache@v4
         with:
@@ -25,6 +28,8 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: gradle-${{ hashFiles('**/*.gradle*') }}
+          restore-keys: |
+            gradle-
 
       - name: Unit and layout tests
         run: ./gradlew testDebugUnitTest --console=plain

@@ -137,6 +137,51 @@ android {
 }
 
 /**
+ * Robolectric fetches its Android runtime jar (`android-all-instrumented`, ~100 MB) itself over
+ * plain HTTP the first time a test runs on a machine. On CI that download happens almost every
+ * run: `~/.m2` is not cached, and the Gradle cache key changes whenever the version in this file
+ * changes, which is every release. One transient HTTP error from Maven Central then fails every
+ * Robolectric test with an IOException from MavenArtifactFetcher - that is what took the 4 Dec
+ * CARRIS asset refresh down *after* the new feed had regenerated successfully.
+ *
+ * Resolve the jars through Gradle instead (checksummed and cached in ~/.gradle) and point
+ * Robolectric at the flat directory with `robolectric.dependency.dir`, which makes it use
+ * LocalDependencyResolver and never touch the network during tests.
+ *
+ * Versions are the ones Robolectric 4.14.1 maps to these SDK levels; bump them together with the
+ * `org.robolectric:robolectric` version above. SDK 34 is what every Robolectric test pins with
+ * `@Config(sdk = [34])`; 35 is the app's targetSdk and what a test without `@Config` would pick.
+ */
+// One configuration per SDK: both jars share the same group and artifact name, so putting them in
+// a single configuration makes Gradle's conflict resolution keep only the newer one.
+val robolectricRuntimeSdk34 by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+}
+val robolectricRuntimeSdk35 by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+}
+
+dependencies {
+    add(robolectricRuntimeSdk34.name, "org.robolectric:android-all-instrumented:14-robolectric-10818077-i7")
+    add(robolectricRuntimeSdk35.name, "org.robolectric:android-all-instrumented:15-robolectric-12650502-i7")
+}
+
+val robolectricRuntimeDir = layout.buildDirectory.dir("robolectric-runtime")
+
+val copyRobolectricRuntime by tasks.registering(Copy::class) {
+    from(robolectricRuntimeSdk34)
+    from(robolectricRuntimeSdk35)
+    into(robolectricRuntimeDir)
+}
+
+tasks.withType<Test>().configureEach {
+    dependsOn(copyRobolectricRuntime)
+    systemProperty("robolectric.dependency.dir", robolectricRuntimeDir.get().asFile.absolutePath)
+}
+
+/**
  * Robolectric needs a glibc JVM. Termux is Android userland (bionic), so it cannot load the
  * linux-aarch_64 Conscrypt .so Robolectric asks for and every Robolectric test dies with
  * UnsatisfiedLinkError before any of its code runs.
