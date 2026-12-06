@@ -48,6 +48,20 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      # The tests are Robolectric tests, and Robolectric's Android runtime jar is large. Gradle
+      # resolves it through the cache now (see app/build.gradle.kts), so a warm cache keeps the
+      # test step from depending on a Maven download succeeding. restore-keys keeps the cache
+      # alive across the weekly version bumps that change the hash.
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('**/*.gradle*') }}
+          restore-keys: |
+            gradle-
+
       - name: Has the feed moved?
         id: gate
         run: |

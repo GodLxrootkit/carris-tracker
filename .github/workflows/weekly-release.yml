@@ -48,6 +48,9 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      # restore-keys matters: the key hashes every *.gradle* file and this job bumps the version in
+      # app/build.gradle.kts, so without it every release would start with an empty cache and
+      # re-download the Robolectric runtime mid-test.
       - name: Cache Gradle
         uses: actions/cache@v4
         with:
@@ -55,6 +58,8 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: gradle-${{ hashFiles('**/*.gradle*') }}
+          restore-keys: |
+            gradle-
 
       # Fail loudly rather than quietly producing an unsigned APK. Without a key the build still
       # succeeds - deliberately, so a plain checkout can be built - and publishing that would give
