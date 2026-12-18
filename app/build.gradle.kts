@@ -58,8 +58,8 @@ android {
         applicationId = "pt.carrismetropolitana.tracker"
         minSdk = 24
         targetSdk = 35
-        versionCode = 313
-        versionName = "3.0.9"
+        versionCode = 314
+        versionName = "3.0.10"
     }
 
     // One APK per ARM ABI. x86 is emulator-only and is not shipped.
