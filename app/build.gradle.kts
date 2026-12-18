@@ -60,6 +60,11 @@ android {
         targetSdk = 35
         versionCode = 312
         versionName = "3.0.8"
+
+        // Only ARM phones ship here; one native copy instead of four keeps the APK ~33 MB smaller.
+        ndk {
+            abiFilters.add("arm64-v8a")
+        }
     }
 
     signingConfigs {
@@ -113,7 +118,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
 
-    implementation("org.osmdroid:osmdroid-android:6.1.20")
+    implementation("org.maplibre.gl:android-sdk:11.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     testImplementation("junit:junit:4.13.2")

@@ -2,6 +2,30 @@
 
 All notable changes to Carris Tracker. Dates are ISO-8601.
 
+## [3.0.9] – 2026-12-18
+
+### Changed
+
+- The map tab now uses MapLibre with OpenFreeMap's free Liberty style. It opens tilted at 50°, so
+  buildings are extruded and the map reads as 3D.
+- Buses, route lines, saved stops and Metro stations are drawn as native map layers instead of
+  canvas overlays.
+
+### Fixed
+
+- Bus dots accept a tap within 22 dp again, not only an exact hit on the dot.
+- Map element sizes no longer scale twice with screen density, so the map looks the same on every
+  phone.
+- An invalid line colour falls back to grey instead of dropping the feature.
+- Saved stops use the bus-stop sign again, so they cannot be mistaken for a bus dot.
+- The one-shot map framing no longer moves the camera after the user has panned.
+- The map no longer resumes twice on the first resume.
+
+### Performance
+
+- GeoJSON sources update only when their data changes, instead of every clock tick.
+- The APK ships only arm64-v8a: the release drops from 46 MB to about 15 MB.
+
 ## [3.0.1] – 2026-11-13
 
 ### Fixed

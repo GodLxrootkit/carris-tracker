@@ -145,7 +145,7 @@ Eta.kt             live-vehicle arrival prediction (unit-tested)
 Motion.kt          speed measured from successive positions, for CARRIS (unit-tested)
 AppState.kt        ViewModel: saved stops, line selection, polling, predictions, shapes
 MainActivity.kt    theme, tabs, collapsible and re-orderable Paragens screen, stop picker
-MapScreen.kt       osmdroid map + BusOverlay
+MapScreen.kt       MapLibre map + style layers
 SettingsScreen.kt  about, line picker, update check
 Update.kt          GitHub release lookup, download, signature verification
 tools/             build_carris_asset.py - regenerates the CARRIS assets from the GTFS zip
