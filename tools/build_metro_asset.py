@@ -129,8 +129,6 @@ def main():
     shapes={}
 
     os.makedirs(RAW_DIR,exist_ok=True)
-    with open(os.path.join(RAW_DIR,'metro_lines.json'),'w',encoding='utf-8') as f:
-        json.dump({'feedVersion':'cp','feedStartDate':'','feedEndDate':'','source':'cp','excluded':[],'routes':line_list,'patterns':pat_list,'stops':stop_list},f,ensure_ascii=False)
     # times file: per stop pattern times
     times_obj={}
     for p in pat_list:
@@ -140,10 +138,26 @@ def main():
     for sid in times_obj:
         for pid in times_obj[sid]:
             times_obj[sid][pid]=sorted(set(times_obj[sid][pid]))
-    with open(os.path.join(RAW_DIR,'metro_times.json'),'w',encoding='utf-8') as f:
-        json.dump({'stops':times_obj},f,ensure_ascii=False)
-    with open(os.path.join(RAW_DIR,'metro_shapes.json'),'w',encoding='utf-8') as f:
-        json.dump({'shapes':shapes},f,ensure_ascii=False)
+    payloads=(
+        ('metro_lines.json',{'feedVersion':'cp','feedStartDate':'','feedEndDate':'','source':'cp','excluded':[],'routes':line_list,'patterns':pat_list,'stops':stop_list}),
+        ('metro_times.json',{'stops':times_obj}),
+        ('metro_shapes.json',{'shapes':shapes}),
+    )
+    # Temp then rename: an interrupted run must not truncate the committed assets.
+    temps=[]
+    try:
+        for name,payload in payloads:
+            tmp=os.path.join(RAW_DIR,name+'.tmp')
+            # Recorded before writing, so a failed dump still cleans up the partial file.
+            temps.append((tmp,os.path.join(RAW_DIR,name)))
+            with open(tmp,'w',encoding='utf-8') as f:
+                json.dump(payload,f,ensure_ascii=False)
+        for tmp,path in temps:
+            os.replace(tmp,path)
+    finally:
+        for tmp,_ in temps:
+            if os.path.exists(tmp):
+                os.remove(tmp)
     print('done', len(line_list), len(pat_list), len(stop_list))
 
 if __name__=='__main__':

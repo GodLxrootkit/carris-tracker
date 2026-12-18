@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -156,6 +157,9 @@ fun App(state: AppState = viewModel()) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    // Without this, system back finishes the activity instead of closing the picker.
+    BackHandler(enabled = showPicker) { showPicker = false }
+
     if (showPicker) {
         StopPickerScreen(state = state, onBack = { showPicker = false })
     } else {
@@ -262,12 +266,14 @@ fun StopsScreen(state: AppState, padding: PaddingValues, network: String = "carr
     var hint by remember { mutableStateOf<String?>(null) }
     var collapsed by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var editing by rememberSaveable { mutableStateOf(false) }
-    val allCollapsed = stops.isNotEmpty() && collapsed.size == stops.size
+    val allCollapsed = stops.isNotEmpty() && stops.all { it.id in collapsed }
     val scope = rememberCoroutineScope()
 
     // Nothing to reorder with one stop, and the mode would have nothing to do.
     val canReorder = stops.size > 1
     LaunchedEffect(canReorder) { if (!canReorder) editing = false }
+    // System back leaves reorder mode instead of closing the app.
+    BackHandler(enabled = editing) { editing = false }
 
     fun addNearest() {
         scope.launch {
@@ -382,8 +388,13 @@ fun StopsScreen(state: AppState, padding: PaddingValues, network: String = "carr
                         modifier = Modifier.size(48.dp)
                     )
                     Text("Sem paragens ainda", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
+                    val lineNames = lines.map { displayLineName(it) }.distinct()
                     Text(
-                        "Adicione 2–3 paragens para ver quanto falta para o próximo autocarro das linhas ${lines.map { displayLineName(it) }.distinct().joinToString(", ")}.",
+                        if (lineNames.isEmpty()) {
+                            "Adicione 2–3 paragens para ver quanto falta para o próximo autocarro."
+                        } else {
+                            "Adicione 2–3 paragens para ver quanto falta para o próximo autocarro das linhas ${lineNames.joinToString(", ")}."
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
                     )
@@ -420,7 +431,11 @@ fun StopsScreen(state: AppState, padding: PaddingValues, network: String = "carr
                 onEdit = { editing = true },
                 onMoveUp = { state.moveStop(stop.id, -1) },
                 onMoveDown = { state.moveStop(stop.id, 1) },
-                onRemove = { state.removeStop(stop.id) }
+                onRemove = {
+                    state.removeStop(stop.id)
+                    // Otherwise a stop re-added later comes back already collapsed.
+                    collapsed = ArrayList(collapsed - stop.id)
+                }
             )
         }
     }

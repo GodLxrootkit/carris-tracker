@@ -297,7 +297,8 @@ object CarrisGtfs {
      */
     suspend fun vehicles(): List<Vehicle> = withContext(Dispatchers.IO) {
         val a = linesAsset ?: return@withContext emptyList()
-        val rt = runCatching { GtfsRt.parse(getBytes(RT_URL)) }.getOrDefault(emptyList())
+        // Let failures reach the caller: an outage must not look like "no buses running".
+        val rt = GtfsRt.parse(getBytes(RT_URL))
         rt.mapNotNull { v ->
             val lineId = nsId(PROVIDER_CARRIS, v.routeId)
             val patternId = a.patternFor(v.routeId, v.directionId) ?: return@mapNotNull null
@@ -340,12 +341,24 @@ object CarrisGtfs {
 
         val cal = java.util.Calendar.getInstance().apply { timeInMillis = nowUnix * 1000 }
         val date = "%04d%02d%02d".format(
+            java.util.Locale.US,
             cal.get(java.util.Calendar.YEAR),
             cal.get(java.util.Calendar.MONTH) + 1,
             cal.get(java.util.Calendar.DAY_OF_MONTH)
         )
         // Calendar.SUNDAY is 1; GTFS weekdays are 0 = Monday.
         val dow = (cal.get(java.util.Calendar.DAY_OF_WEEK) + 5) % 7
+        val yesterdayCal = java.util.Calendar.getInstance().apply {
+            timeInMillis = nowUnix * 1000
+            add(java.util.Calendar.DAY_OF_YEAR, -1)
+        }
+        val yesterdayDate = "%04d%02d%02d".format(
+            java.util.Locale.US,
+            yesterdayCal.get(java.util.Calendar.YEAR),
+            yesterdayCal.get(java.util.Calendar.MONTH) + 1,
+            yesterdayCal.get(java.util.Calendar.DAY_OF_MONTH)
+        )
+        val yesterdayDow = (yesterdayCal.get(java.util.Calendar.DAY_OF_WEEK) + 5) % 7
 
         val midnight = java.util.Calendar.getInstance().apply {
             timeInMillis = nowUnix * 1000
@@ -357,24 +370,31 @@ object CarrisGtfs {
 
         val out = ArrayList<Arrival>()
         for (pattern in a.patterns) {
-            if (pattern.rules.none { it.activeOn(date, dow) }) continue
+            val offsets = ArrayList<Int>(2)
+            if (pattern.rules.any { it.activeOn(date, dow) }) offsets += 0
+            if (pattern.rules.any { it.activeOn(yesterdayDate, yesterdayDow) }) offsets += -1440
+            if (offsets.isEmpty()) continue
             // Departures live in their own file, keyed by stop then pattern, so that a stop
             // served by two lines keeps both sets and "only my selected lines" stays possible.
             val minutes = perPattern[pattern.id] ?: continue
             if (pattern.stops.none { it.stopId == stopId }) continue
-            for (minute in minutes) {
-                // Values above 1440 are after-midnight service and land tomorrow naturally.
-                val at = midnight + minute * 60L
-                if (at < nowUnix - 30) continue
-                out += Arrival(
-                    lineId = nsId(PROVIDER_CARRIS, pattern.lineId),
-                    headsign = pattern.headsign,
-                    patternId = nsId(PROVIDER_CARRIS, pattern.id),
-                    scheduledUnix = at,
-                    estimatedUnix = null,
-                    observedUnix = null,
-                    predicted = false
-                )
+            for (offset in offsets) {
+                for (minute in minutes) {
+                    // Values above 1440 are after-midnight service; the -1440 pass is for the
+                    // ones that belong to yesterday's service day.
+                    if (offset < 0 && minute < 1440) continue
+                    val at = midnight + (minute + offset) * 60L
+                    if (at < nowUnix - 30) continue
+                    out += Arrival(
+                        lineId = nsId(PROVIDER_CARRIS, pattern.lineId),
+                        headsign = pattern.headsign,
+                        patternId = nsId(PROVIDER_CARRIS, pattern.id),
+                        scheduledUnix = at,
+                        estimatedUnix = null,
+                        observedUnix = null,
+                        predicted = false
+                    )
+                }
             }
         }
         return out.groupBy { it.lineId to it.headsign }

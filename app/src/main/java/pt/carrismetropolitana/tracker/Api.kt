@@ -163,11 +163,8 @@ fun bareId(id: String): String = id.substringAfterLast(']')
 object Api {
 
     /** The whole network's lines, cached per process; see [allLines]. */
+    @Volatile
     private var allLinesCache: List<LineInfo>? = null
-
-suspend fun lines(ids: List<String>): List<LineInfo> = withContext(Dispatchers.IO) {
-        allLines().filter { it.id in ids }
-    }
 
     /**
      * Every line on the network, 717 of them.
@@ -221,11 +218,6 @@ suspend fun allLines(): List<LineInfo> = withContext(Dispatchers.IO) {
         }
     }
 
-    /** Stop sequence of a pattern, with cumulative km from its origin. */
-    suspend fun patternStops(patternId: String): List<PatternStop> = withContext(Dispatchers.IO) {
-        pattern(patternId)?.stops.orEmpty()
-    }
-
     suspend fun vehicles(): List<Vehicle> = withContext(Dispatchers.IO) {
         val arr = JSONArray(get("$API_BASE/vehicles"))
         (0 until arr.length()).mapNotNull { arr.getJSONObject(it) }.map {
@@ -263,9 +255,13 @@ suspend fun allLines(): List<LineInfo> = withContext(Dispatchers.IO) {
                     val schedule = trips.optJSONObject(i)?.optJSONArray("schedule") ?: continue
                     for (j in 0 until schedule.length()) {
                         val e = schedule.optJSONObject(j) ?: continue
-                        // arrival_time_24h keeps after-midnight service as 00-02 rather than
-                        // 24-26, which is what we want: it belongs to the following morning.
-                        val hhmmss = e.optString("arrival_time_24h").ifEmpty { e.optString("arrival_time") }
+                        // arrival_time_24h normalises after-midnight service to 00-02, which loses
+                        // the service day. Keep the raw time when it still says 24-26, so the
+                        // timetable can place it on the right morning; otherwise use the normalised one.
+                        val raw = e.optString("arrival_time")
+                        val normalised = e.optString("arrival_time_24h")
+                        val hhmmss = if ((raw.substringBefore(':').toIntOrNull() ?: 0) >= 24) raw
+                        else normalised.ifEmpty { raw }
                         if (hhmmss.isEmpty()) continue
                         val parts = hhmmss.split(':')
                         if (parts.size < 2) continue
@@ -278,7 +274,8 @@ suspend fun allLines(): List<LineInfo> = withContext(Dispatchers.IO) {
 
             PatternInfo(
                 id = o.optString("id"),
-                lineId = o.optString("line_id"),
+                // The API sends a bare line id; everything downstream is namespaced.
+                lineId = nsId(PROVIDER_CM, o.optString("line_id")),
                 headsign = o.optString("headsign"),
                 shapeId = o.optString("shape_id").ifEmpty { null },
                 validOn = o.optJSONArray("valid_on")?.let { a ->
@@ -317,8 +314,19 @@ suspend fun allLines(): List<LineInfo> = withContext(Dispatchers.IO) {
      * 7x the bytes — measured: 792 KB raw, 109 KB with `Accept-Encoding: gzip`. It has to be
      * asked for; `HttpURLConnection` does not send the header on its own.
      */
-    private val etags = mutableMapOf<String, String>()
-    private val cachedBodies = mutableMapOf<String, String>()
+    // Shared by several IO coroutines (one per saved stop, plus the vehicle polls), and bounded:
+    // keeping every body for the life of the process held the 6.5 MB stop list and each pattern
+    // payload forever. A body is only useful together with its ETag, so both are evicted as a pair.
+    private const val CACHE_ENTRIES = 32
+    private val cacheLock = Any()
+    private val etags = HashMap<String, String>()
+    private val cachedBodies = object : LinkedHashMap<String, String>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>): Boolean {
+            val evict = size > CACHE_ENTRIES
+            if (evict) etags.remove(eldest.key)
+            return evict
+        }
+    }
 
     private fun get(url: String): String {
         val conn = URL(url).openConnection() as HttpURLConnection
@@ -326,17 +334,24 @@ suspend fun allLines(): List<LineInfo> = withContext(Dispatchers.IO) {
             conn.connectTimeout = 15_000
             conn.readTimeout = 25_000
             conn.setRequestProperty("Accept-Encoding", "gzip")
-            etags[url]?.let { conn.setRequestProperty("If-None-Match", it) }
+            synchronized(cacheLock) { etags[url] }?.let { conn.setRequestProperty("If-None-Match", it) }
             val code = conn.responseCode
-            if (code == 304) return cachedBodies[url] ?: error("HTTP 304 sem cache")
+            if (code == 304) {
+                return synchronized(cacheLock) { cachedBodies[url] } ?: error("HTTP 304 sem cache")
+            }
             if (code !in 200..299) {
                 val body = runCatching { conn.errorStream?.bufferedReader()?.use { it.readText() } }.getOrNull()
                 error("HTTP $code${body?.let { ": $it" } ?: ""}")
             }
             val stream = conn.inputStream.let { if (conn.contentEncoding == "gzip") GZIPInputStream(it) else it }
             val body = stream.bufferedReader().use { it.readText() }
-            conn.getHeaderField("ETag")?.let { etags[url] = it }
-            cachedBodies[url] = body
+            val etag = conn.getHeaderField("ETag")
+            synchronized(cacheLock) {
+                if (etag != null) {
+                    etags[url] = etag
+                    cachedBodies[url] = body
+                }
+            }
             return body
         } finally {
             conn.disconnect()

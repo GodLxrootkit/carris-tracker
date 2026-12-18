@@ -1,5 +1,7 @@
 package pt.carrismetropolitana.tracker
 
+import kotlin.math.roundToInt
+
 /**
  * Minimal GTFS-RT `VehiclePosition` decoder.
  *
@@ -130,7 +132,8 @@ private const val VP_CURRENT_STOP_SEQUENCE = 3
                     POS_LAT -> lat = p.readFloat().toDouble()
                     POS_LON -> lon = p.readFloat().toDouble()
                     POS_BEARING -> bearing = p.readFloat().toInt()
-                    POS_SPEED -> speed = p.readFloat().toInt()
+                    // GTFS-RT defines speed in metres per second; the app works in km/h.
+                    POS_SPEED -> speed = (p.readFloat() * 3.6f).roundToInt()
                     else -> p.skip(tag and 0x07)
                 }
             }

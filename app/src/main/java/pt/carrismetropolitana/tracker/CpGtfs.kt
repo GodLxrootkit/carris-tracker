@@ -2,6 +2,8 @@ package pt.carrismetropolitana.tracker
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
@@ -11,16 +13,27 @@ object CpGtfs {
     private const val LINES = "cp_lines"
     private const val TIMES = "cp_times"
 
+    @Volatile
     private var linesJson: JSONObject? = null
+
+    @Volatile
     private var timesJson: JSONObject? = null
+    private val loadLock = Mutex()
 
     suspend fun ensureLoaded(context: Context) = withContext(Dispatchers.IO) {
         if (linesJson != null) return@withContext
-        val res = context.resources
-        val linesId = res.getIdentifier(LINES, "raw", context.packageName)
-        val timesId = res.getIdentifier(TIMES, "raw", context.packageName)
-        linesJson = JSONObject(res.openRawResource(linesId).bufferedReader().use { it.readText() })
-        timesJson = JSONObject(res.openRawResource(timesId).bufferedReader().use { it.readText() })
+        loadLock.withLock {
+            if (linesJson == null) {
+                val res = context.resources
+                val linesId = res.getIdentifier(LINES, "raw", context.packageName)
+                val timesId = res.getIdentifier(TIMES, "raw", context.packageName)
+                val times = JSONObject(res.openRawResource(timesId).bufferedReader().use { it.readText() })
+                val lines = JSONObject(res.openRawResource(linesId).bufferedReader().use { it.readText() })
+                // Times first: readers guard on linesJson, so seeing it means times is set too.
+                timesJson = times
+                linesJson = lines
+            }
+        }
     }
 
     suspend fun allRoutes(): List<LineInfo> = withContext(Dispatchers.IO) {

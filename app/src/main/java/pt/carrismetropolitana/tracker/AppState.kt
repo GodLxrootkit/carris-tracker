@@ -1057,12 +1057,16 @@ private fun keepTracked(vehicles: List<Vehicle>): List<Vehicle> =
     private suspend fun repairSavedFertagusLines() {
         if (prefs.getBoolean("fertagusSavedLinesRepaired", false)) return
         val wanted = missingFertagusLines(_stops.value, CpGtfs.stops(), tracked, ::networksOf)
-        prefs.edit().putBoolean("fertagusSavedLinesRepaired", true).apply()
-        if (wanted.isEmpty()) return
+        if (wanted.isEmpty()) {
+            prefs.edit().putBoolean("fertagusSavedLinesRepaired", true).apply()
+            return
+        }
         _selection.value = _selection.value + wanted
         persistSelection(_selection.value)
-        reloadCatalogue()
-        refresh()
+        // Only record success: a network failure here must not burn the one-shot migration.
+        if (runCatching { reloadCatalogue(); refresh() }.isSuccess) {
+            prefs.edit().putBoolean("fertagusSavedLinesRepaired", true).apply()
+        }
     }
 
     /**
@@ -1078,11 +1082,15 @@ private fun keepTracked(vehicles: List<Vehicle>): List<Vehicle> =
             .flatMap { saved -> stations.firstOrNull { it.name == saved.name }?.lineIds.orEmpty() }
             .filter { it !in tracked }
             .toSet()
-        prefs.edit().putBoolean("metroSavedLinesRepaired", true).apply()
-        if (wanted.isEmpty()) return
+        if (wanted.isEmpty()) {
+            prefs.edit().putBoolean("metroSavedLinesRepaired", true).apply()
+            return
+        }
         _selection.value = _selection.value + wanted
         persistSelection(_selection.value)
-        reloadCatalogue()
-        refresh()
+        // Only record success: a network failure here must not burn the one-shot migration.
+        if (runCatching { reloadCatalogue(); refresh() }.isSuccess) {
+            prefs.edit().putBoolean("metroSavedLinesRepaired", true).apply()
+        }
     }
 }

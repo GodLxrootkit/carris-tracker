@@ -209,7 +209,11 @@ object Update {
             }
 
         val sha = MessageDigest.getInstance("SHA-256")
-        return blobs.map { sha.digest(it).joinToString("") { "%02x".format(it) } }.toSet()
+        // Locale.US: the default locale can use non-Latin digits, and the fingerprint is compared
+        // with a hardcoded ASCII string.
+        return blobs.map {
+            sha.digest(it).joinToString("") { b -> "%02x".format(java.util.Locale.US, b) }
+        }.toSet()
     }
 
     /** True only if [archive] carries the certificate that signed the running build. */

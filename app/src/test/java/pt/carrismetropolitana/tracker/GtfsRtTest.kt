@@ -58,7 +58,7 @@ class GtfsRtTest {
         lat: Float = 38.74556f,
         lon: Float = -9.181755f,
         bearing: Float = 87f,
-        speed: Float = 31f,
+        speedMps: Float = 31f,
         stopId: String? = "10701",
         status: Int = 2,
         timestamp: Long = 1_790_852_000L,
@@ -74,7 +74,7 @@ class GtfsRtTest {
             .string(5, routeId)
             .build()
 
-        val position = Proto().float(1, lat).float(2, lon).float(3, bearing).float(5, speed).build()
+        val position = Proto().float(1, lat).float(2, lon).float(3, bearing).float(5, speedMps).build()
 
         val vehicle = Proto()
             .bytes(1, trip)
@@ -115,7 +115,7 @@ class GtfsRtTest {
         assertEquals(38.74556f.toDouble(), v.lat, 1e-6)
         assertEquals(-9.181755f.toDouble(), v.lon, 1e-6)
         assertEquals(87, v.bearing)
-        assertEquals(31, v.speedKmh)
+        assertEquals(112, v.speedKmh)
         assertEquals("10701", v.stopId)
         assertEquals("IN_TRANSIT_TO", v.status)
         assertEquals(1_790_852_000L, v.timestampSec)
@@ -144,7 +144,7 @@ class GtfsRtTest {
         val v = GtfsRt.parse(padded).single()
         assertEquals("164_0", v.routeId)
         assertEquals(38.74556f.toDouble(), v.lat, 1e-6)
-        assertEquals(31, v.speedKmh)
+        assertEquals(112, v.speedKmh)
         assertEquals("10701", v.stopId)
     }
 

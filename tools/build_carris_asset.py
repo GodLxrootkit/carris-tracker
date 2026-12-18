@@ -62,10 +62,32 @@ SHAPES_FILE = "carris_shapes.json"
 
 
 def read(zf, name):
-    """Yield CSV rows from one file in the GTFS zip."""
+    """Yield CSV rows from one file in the GTFS zip, streaming.
+
+    Streaming matters for stop_times.txt: it decompresses to about 145 MB, and
+    partition_stop_times exists to spill it to disk rather than hold it in memory.
+    """
     with zf.open(name) as raw:
-        text = io.TextIOWrapper(raw, encoding="utf-8-sig", newline="").read()
-    return csv.DictReader(text.splitlines())
+        reader = csv.DictReader(io.TextIOWrapper(raw, encoding="utf-8-sig", newline=""))
+        yield from reader
+
+
+def index_times_by_stop(patterns):
+    """Departures per stop then pattern, merged across patterns that share an id.
+
+    Pattern ids are not unique: a route can have a full run and a short turn under the same id,
+    so merging (rather than letting the last one win) keeps both sets.
+    """
+    times_by_stop = collections.defaultdict(dict)
+    for p in patterns:
+        for s in p["stops"]:
+            mins = s.pop("times", None)
+            if mins:
+                times_by_stop[s["stopId"]].setdefault(p["id"], []).extend(mins)
+    for per_pattern in times_by_stop.values():
+        for pid, mins in per_pattern.items():
+            per_pattern[pid] = sorted(set(mins))
+    return times_by_stop
 
 
 def minutes(t):
@@ -402,12 +424,7 @@ def main():
     # Scheduled departures move out of the pattern geometry and into their own file, keyed by
     # stop then pattern. Keying by pattern is what keeps "only show the lines I selected"
     # possible: a stop called by two routes has two different sets of departures.
-    times_by_stop = collections.defaultdict(dict)
-    for p in patterns:
-        for s in p["stops"]:
-            mins = s.pop("times", None)
-            if mins:
-                times_by_stop[s["stopId"]][p["id"]] = mins
+    times_by_stop = index_times_by_stop(patterns)
 
     header = {
         "feedVersion": feed_version,
@@ -435,16 +452,29 @@ def main():
     shapes_asset = dict(header, shapes=shapes)
 
     os.makedirs(args.out_dir, exist_ok=True)
-    written = []
-    for name, payload in (
+    payloads = (
         (LINES_FILE, lines_asset),
         (TIMES_FILE, times_asset),
         (SHAPES_FILE, shapes_asset),
-    ):
-        path = os.path.join(args.out_dir, name)
-        with open(path, "w", encoding="utf-8") as fh:
-            json.dump(payload, fh, separators=(",", ":"), ensure_ascii=False)
-        written.append((name, os.path.getsize(path)))
+    )
+    # Write every file to a temp name first, then swap them in: an interrupt or a full disk
+    # must not leave a truncated JSON or a mix of old and new files in the repo.
+    temps = []
+    try:
+        for name, payload in payloads:
+            path = os.path.join(args.out_dir, name)
+            tmp = path + ".tmp"
+            # Recorded before writing, so a failed dump still cleans up the partial file.
+            temps.append((tmp, path))
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(payload, fh, separators=(",", ":"), ensure_ascii=False)
+        for tmp, path in temps:
+            os.replace(tmp, path)
+    finally:
+        for tmp, _ in temps:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+    written = [(name, os.path.getsize(os.path.join(args.out_dir, name))) for name, _ in payloads]
 
     times = sum(len(v) for per_pattern in times_by_stop.values() for v in per_pattern.values())
     print(

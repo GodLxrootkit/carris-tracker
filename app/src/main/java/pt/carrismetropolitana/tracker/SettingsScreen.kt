@@ -1,6 +1,7 @@
 package pt.carrismetropolitana.tracker
 
 import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -291,10 +292,16 @@ private fun UpdateCard(state: AppState) {
                         // Keep the file: the installer reads it through the URI after startActivity
                         // returns, so deleting it here surfaces as "problem parsing the package".
                         // The next download clears any leftover.
-                        runCatching {
+                        val started = runCatching {
                             context.startActivity(Update.installIntent(context, u.file))
+                        }.isSuccess
+                        // Keep the verified file and the card if the installer could not start,
+                        // so the user can retry without downloading it again.
+                        if (started) {
+                            state.resetUpdate()
+                        } else {
+                            Toast.makeText(context, "Não foi possível abrir o instalador", Toast.LENGTH_SHORT).show()
                         }
-                        state.resetUpdate()
                     }) { Text("Instalar") }
                     TextButton(onClick = {
                         Update.discard(context)

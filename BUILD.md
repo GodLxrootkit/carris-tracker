@@ -30,21 +30,24 @@ or directly:
 ./gradlew test               # unit tests
 ```
 
-Output: `app/build/outputs/apk/debug/app-debug.apk`
+Output: `app/build/outputs/apk/debug/app-<abi>-debug.apk`, for `arm64-v8a` and
+`armeabi-v7a` (ABI splits; x86 is not built).
 
 ## Install on a device
 
 ```bash
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install -r app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
 ```
 
-Device must run Android 7.0 (API 24) or newer. Emulators without Google Play services work.
+Use `app-armeabi-v7a-debug.apk` for a 32-bit ARM device. Device must run Android 7.0
+(API 24) or newer. An emulator needs an ARM system image, since no x86 native library ships.
 
 ## Sign a release (optional)
 
 ```bash
 keytool -genkeypair -v -keystore carris.jks -keyalg RSA -keysize 2048 -validity 10000 -alias carris
-apksigner sign --ks carris.jks --out app-release.apk app/build/outputs/apk/release/app-release-unsigned.apk
+apksigner sign --ks carris.jks --out carris-tracker-arm64-release.apk \
+  app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk
 ```
 
 ## No Gradle wrapper? (missing `gradlew`)

@@ -75,6 +75,32 @@ class TimetableTest {
         assertEquals(listOf("00:20", "03:20"), arrivals.map { hhmm(it.scheduledUnix) })
     }
 
+    /** 24:20 is yesterday's service: at 00:05 it must show as today's 00:20, not be dropped. */
+    @Test
+    fun afterMidnightDepartureFromYesterdaysServiceIsShown() {
+        val justAfterMidnight = at(0, 5, 13)
+        val late = pattern.copy(
+            validOn = setOf("20261012"),
+            stops = listOf(PatternStop("060440", 1, 0.0, listOf(1460)))
+        )
+        val arrivals = Timetable.arrivalsFromPatterns(
+            listOf(late), "060440", justAfterMidnight, "20261013", zone = zone
+        )
+        assertEquals(listOf("00:20"), arrivals.map { hhmm(it.scheduledUnix) })
+    }
+
+    /** Date strings are compared and parsed with toInt(), so they must stay ASCII. */
+    @Test
+    fun dateStringUsesAsciiDigitsInEveryLocale() {
+        val original = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale("ar", "EG"))
+            assertEquals("20261012", Timetable.today(overnight, zone))
+        } finally {
+            java.util.Locale.setDefault(original)
+        }
+    }
+
     @Test
     fun patternNotValidTodayIsSkipped() {
         val arrivals = Timetable.arrivalsFromPatterns(

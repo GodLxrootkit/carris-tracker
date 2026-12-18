@@ -16,8 +16,8 @@ estão os veículos das linhas que sigo**. Junta quatro redes numa só app:
 
 A rede **TTSL** aparece na app como «em preparação» e ainda não tem dados.
 
-O mapa em tempo real só está disponível na rede CARRIS. Nas outras redes, o separador do mapa
-fica esbatido e explica porquê.
+O mapa em tempo real está disponível nas redes CARRIS e Metro. Nas outras redes, o separador
+do mapa fica esbatido e explica porquê.
 
 A interface está em português.
 
@@ -141,7 +141,7 @@ Ver **[BUILD.md](BUILD.md)** para a versão curta:
 
 ```bash
 ./build.sh
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install -r app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
 ```
 
 Para assinar um release precisa da sua própria keystore; as instruções estão em BUILD.md.

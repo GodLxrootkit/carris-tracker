@@ -30,6 +30,10 @@ on:
         type: boolean
         default: false
 
+concurrency:
+  group: refresh-carris-asset
+  cancel-in-progress: false
+
 permissions:
   contents: write
 
@@ -144,5 +148,7 @@ jobs:
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add app/src/main/res/raw/
           git commit -m "chore: refresh CARRIS asset to feed ${summary}"
+          # A release or another refresh may have pushed meanwhile; rebase before pushing.
+          git pull --rebase --autostash origin main
           git push
           echo "Committed asset for feed ${summary}. A new APK is needed to ship it."

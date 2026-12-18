@@ -35,22 +35,31 @@ object Timetable {
     ): List<Arrival> {
         val midnight = midnightUnix(nowUnix, date, zone)
         val day = dayName(nowUnix, zone)
+        // A 24:xx departure belongs to the previous service day when seen after midnight.
+        val previous = previousDate(date, zone)
+        val previousDay = dayName(midnightUnix(nowUnix, previous, zone), zone)
         val out = ArrayList<Arrival>()
         for (pattern in patterns) {
-            if (!pattern.runsOn(date, day)) continue
+            val offsets = ArrayList<Int>(2)
+            if (pattern.runsOn(date, day)) offsets += 0
+            if (pattern.runsOn(previous, previousDay)) offsets += -1440
+            if (offsets.isEmpty()) continue
             val stop = pattern.stops.firstOrNull { it.stopId == stopId } ?: continue
-            for (minute in stop.times) {
-                val at = midnight + minute * 60L
-                if (at < nowUnix - 30) continue
-                out += Arrival(
-                    lineId = pattern.lineId,
-                    headsign = pattern.headsign,
-                    patternId = pattern.id,
-                    scheduledUnix = at,
-                    estimatedUnix = null,
-                    observedUnix = null,
-                    predicted = false
-                )
+            for (offset in offsets) {
+                for (minute in stop.times) {
+                    if (offset < 0 && minute < 1440) continue
+                    val at = midnight + (minute + offset) * 60L
+                    if (at < nowUnix - 30) continue
+                    out += Arrival(
+                        lineId = pattern.lineId,
+                        headsign = pattern.headsign,
+                        patternId = pattern.id,
+                        scheduledUnix = at,
+                        estimatedUnix = null,
+                        observedUnix = null,
+                        predicted = false
+                    )
+                }
             }
         }
         // Per line and destination, not overall: a stop served in both directions must keep
@@ -125,12 +134,31 @@ object Timetable {
     /** Today as `yyyyMMdd` in [zone], defaulting to the device's own. */
     fun today(nowUnix: Long, zone: TimeZone = TimeZone.getDefault()): String {
         val c = Calendar.getInstance(zone).apply { timeInMillis = nowUnix * 1000 }
-        return "%04d%02d%02d".format(
-            c.get(Calendar.YEAR),
-            c.get(Calendar.MONTH) + 1,
-            c.get(Calendar.DAY_OF_MONTH)
-        )
+        return dateString(c)
     }
+
+    /** The day before [date], same format. */
+    fun previousDate(date: String, zone: TimeZone = TimeZone.getDefault()): String {
+        val c = Calendar.getInstance(zone).apply {
+            clear()
+            set(date.substring(0, 4).toInt(), date.substring(4, 6).toInt() - 1, date.substring(6, 8).toInt())
+            add(Calendar.DAY_OF_YEAR, -1)
+        }
+        return dateString(c)
+    }
+
+    /**
+     * `yyyyMMdd` with ASCII digits.
+     *
+     * `Locale.US` is required: the default locale can use non-Latin digits, which then fail
+     * `toInt()` and every date comparison.
+     */
+    private fun dateString(c: Calendar): String = "%04d%02d%02d".format(
+        java.util.Locale.US,
+        c.get(Calendar.YEAR),
+        c.get(Calendar.MONTH) + 1,
+        c.get(Calendar.DAY_OF_MONTH)
+    )
 
     /**
      * Today's weekday as a lowercase English name. Metro's bundled asset stores weekdays this

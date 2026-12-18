@@ -100,6 +100,22 @@ def build_patterns(zf,stops,stop_map,id_prefix,line_prefix):
         })
     return pats
 
+def route_name(rid, stops, missing_stops):
+    """Origin -> destination from the stop ids embedded in a route id.
+
+    Route ids encode the stops in travel order; scanning the stops dict would give table
+    order and label both directions the same.
+    """
+    ids=[sid for sid in rid.split('-') if sid in stops]
+    names=[stops[sid]['stop_name'] for sid in ids]
+    if len(names)<2:
+        names += [missing_stops[sid] for sid in rid.split('-')[1:]
+                  if sid in missing_stops and sid not in stops]
+    if len(names)>=2:
+        return f"{names[0]} - {names[-1]}"
+    return rid
+
+
 def main():
     ap=argparse.ArgumentParser()
     ap.add_argument('gtfs_zip', nargs='?', default='cp_gtfs.zip')
@@ -166,17 +182,6 @@ def main():
     # The Badajoz stop is absent from the CP stops feed, but its id is in the route id.
     missing_stops={'71_37606':'Badajoz'}
 
-    # Derive a readable origin -> destination name from the stop ids embedded in route_id.
-    def route_name(rid):
-        ids=[sid for sid in stops if sid in rid]
-        names=[stops[sid]['stop_name'] for sid in ids]
-        if len(names)<2:
-            names += [missing_stops[sid] for sid in rid.split('-')[1:]
-                      if sid in missing_stops and sid not in stops]
-        if len(names)>=2:
-            return f"{names[0]} - {names[-1]}"
-        return rid
-
     colors={'IC':'#C61D23','IR':'#1F5FA9','R':'#2E7D32','AP':'#6A1B9A','ALFA':'#00838F'}
     line_list=[]
     for rid,r in routes.items():
@@ -184,7 +189,7 @@ def main():
         line_list.append({
             'id':rid,
             'shortName':sn,
-            'longName':route_name(rid),
+            'longName':route_name(rid, stops, missing_stops),
             'color':colors.get(sn,'#1F5FA9'),
             'patternIds':[p['id'] for p in pat_list if p['lineId']==rid]
         })
@@ -211,8 +216,6 @@ def main():
     shapes={}
 
     os.makedirs(RAW_DIR,exist_ok=True)
-    with open(os.path.join(RAW_DIR,'cp_lines.json'),'w',encoding='utf-8') as f:
-        json.dump({'feedVersion':'cp','feedStartDate':'','feedEndDate':'','source':'cp','excluded':[],'routes':line_list,'patterns':pat_list,'stops':stop_list},f,ensure_ascii=False)
     times_obj={}
     for p in pat_list:
         for ps in p['stops']:
@@ -220,10 +223,26 @@ def main():
     for sid in times_obj:
         for pid in times_obj[sid]:
             times_obj[sid][pid]=sorted(set(times_obj[sid][pid]))
-    with open(os.path.join(RAW_DIR,'cp_times.json'),'w',encoding='utf-8') as f:
-        json.dump({'stops':times_obj},f,ensure_ascii=False)
-    with open(os.path.join(RAW_DIR,'cp_shapes.json'),'w',encoding='utf-8') as f:
-        json.dump({'shapes':shapes},f,ensure_ascii=False)
+    payloads=(
+        ('cp_lines.json',{'feedVersion':'cp','feedStartDate':'','feedEndDate':'','source':'cp','excluded':[],'routes':line_list,'patterns':pat_list,'stops':stop_list}),
+        ('cp_times.json',{'stops':times_obj}),
+        ('cp_shapes.json',{'shapes':shapes}),
+    )
+    # Temp then rename: an interrupted run must not truncate the committed assets.
+    temps=[]
+    try:
+        for name,payload in payloads:
+            tmp=os.path.join(RAW_DIR,name+'.tmp')
+            # Recorded before writing, so a failed dump still cleans up the partial file.
+            temps.append((tmp,os.path.join(RAW_DIR,name)))
+            with open(tmp,'w',encoding='utf-8') as f:
+                json.dump(payload,f,ensure_ascii=False)
+        for tmp,path in temps:
+            os.replace(tmp,path)
+    finally:
+        for tmp,_ in temps:
+            if os.path.exists(tmp):
+                os.remove(tmp)
     print('done', len(line_list), len(pat_list), len(stop_list))
 
 if __name__=='__main__':

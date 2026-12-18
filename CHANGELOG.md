@@ -2,6 +2,46 @@
 
 All notable changes to Carris Tracker. Dates are ISO-8601.
 
+## [3.0.11] – 2026-12-18
+
+A review pass over the code outside the map tab.
+
+### Fixed
+
+- CARRIS vehicle speed is converted from metres per second to km/h, so ETAs and speed labels
+  are no longer 3.6× off.
+- Carris Metropolitana pattern line ids are namespaced, so the overnight timetable fallback is
+  no longer filtered out.
+- After-midnight departures from the previous service day are shown for Carris, Metro and CM.
+- The API ETag/body cache is thread-safe and bounded to 32 entries instead of growing forever.
+- CP and Metro assets load under a lock, removing a cold-start NPE.
+- A CARRIS live-feed outage now sets an error and keeps the last bus positions instead of
+  emptying the map.
+- The Fertagus/Metro saved-line repairs record success only after the reload, so an offline
+  launch can no longer burn them.
+- Date strings and the APK signer fingerprint use ASCII digits on every locale.
+- The CARRIS asset builder merges departures for duplicate pattern ids instead of overwriting
+  them.
+- CP line names follow the direction encoded in the route id.
+- System back closes the stop picker and reorder mode instead of finishing the activity.
+- The Install button keeps the verified update when the installer cannot start.
+- Collapsed-card state is pruned when a stop is removed, and the first-run message no longer
+  dangles when no lines are selected.
+
+### Performance
+
+- `stop_times.txt` is streamed instead of fully loaded into memory.
+- Asset JSON files are written to temp files and renamed atomically.
+- The CARRIS refresh workflow rebases before pushing and has a concurrency group.
+
+### Removed
+
+- Unused `Api.lines` and `Api.patternStops`.
+
+### Docs
+
+- BUILD/README now use the per-ABI APK paths and the correct map availability text.
+
 ## [3.0.10] – 2026-12-18
 
 A review pass over the 3D map, plus one APK per ARM ABI.

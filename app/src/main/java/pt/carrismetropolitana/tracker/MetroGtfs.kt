@@ -2,6 +2,8 @@ package pt.carrismetropolitana.tracker
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
@@ -11,16 +13,27 @@ object MetroGtfs {
     private const val LINES = "metro_lines"
     private const val TIMES = "metro_times"
 
+    @Volatile
     private var linesJson: JSONObject? = null
+
+    @Volatile
     private var timesJson: JSONObject? = null
+    private val loadLock = Mutex()
 
     suspend fun ensureLoaded(context: Context) = withContext(Dispatchers.IO) {
         if (linesJson != null) return@withContext
-        val res = context.resources
-        val linesId = res.getIdentifier(LINES, "raw", context.packageName)
-        val timesId = res.getIdentifier(TIMES, "raw", context.packageName)
-        linesJson = JSONObject(res.openRawResource(linesId).bufferedReader().use { it.readText() })
-        timesJson = JSONObject(res.openRawResource(timesId).bufferedReader().use { it.readText() })
+        loadLock.withLock {
+            if (linesJson == null) {
+                val res = context.resources
+                val linesId = res.getIdentifier(LINES, "raw", context.packageName)
+                val timesId = res.getIdentifier(TIMES, "raw", context.packageName)
+                val times = JSONObject(res.openRawResource(timesId).bufferedReader().use { it.readText() })
+                val lines = JSONObject(res.openRawResource(linesId).bufferedReader().use { it.readText() })
+                // Times first: readers guard on linesJson, so seeing it means times is set too.
+                timesJson = times
+                linesJson = lines
+            }
+        }
     }
 
     suspend fun allRoutes(): List<LineInfo> = withContext(Dispatchers.IO) {
@@ -110,6 +123,9 @@ object MetroGtfs {
         val out = ArrayList<Arrival>()
         val today = Timetable.today(nowUnix)
         val day = Timetable.dayName(nowUnix)
+        val yesterdayUnix = nowUnix - 86_400
+        val yesterdayDate = Timetable.today(yesterdayUnix)
+        val yesterdayDay = Timetable.dayName(yesterdayUnix)
         for (platform in platforms) {
             if (!timesRoot.has(platform)) continue
             val perPattern = timesRoot.getJSONObject(platform)
@@ -118,32 +134,42 @@ object MetroGtfs {
                 val pid = o.getString("id")
                 if (!perPattern.has(pid)) continue
                 val valid = o.optJSONArray("validOn")
+                // No date list means every day, so yesterday's service counts too.
+                var runsToday = valid == null || valid.length() == 0
+                var runsYesterday = runsToday
                 if (valid != null && valid.length() > 0) {
-                    var runsToday = false
                     for (k in 0 until valid.length()) {
                         val v = valid.getString(k)
-                        if (v == today || v == day) { runsToday = true; break }
+                        if (v == today || v == day) runsToday = true
+                        if (v == yesterdayDate || v == yesterdayDay) runsYesterday = true
                     }
-                    if (!runsToday) continue
                 }
+                val offsets = ArrayList<Int>(2)
+                if (runsToday) offsets += 0
+                if (runsYesterday) offsets += -1440
+                if (offsets.isEmpty()) continue
                 val minutes = perPattern.getJSONArray(pid)
                 val stopsArr = o.getJSONArray("stops")
                 var hasStop = false
                 for (j in 0 until stopsArr.length()) if (stopsArr.getJSONObject(j).getString("stopId") == platform) { hasStop = true; break }
                 if (!hasStop) continue
-                for (j in 0 until minutes.length()) {
-                    val m = minutes.getInt(j)
-                    val at = midnight + m * 60L
-                    if (at < nowUnix - 30) continue
-                    out += Arrival(
-                        lineId = nsId(PROVIDER_METRO, o.getString("lineId")),
-                        headsign = o.optString("headsign"),
-                        patternId = nsId(PROVIDER_METRO, pid),
-                        scheduledUnix = at,
-                        estimatedUnix = null,
-                        observedUnix = null,
-                        predicted = false
-                    )
+                for (offset in offsets) {
+                    for (j in 0 until minutes.length()) {
+                        val m = minutes.getInt(j)
+                        // The -1440 pass is only for after-midnight trips of yesterday's service.
+                        if (offset < 0 && m < 1440) continue
+                        val at = midnight + (m + offset) * 60L
+                        if (at < nowUnix - 30) continue
+                        out += Arrival(
+                            lineId = nsId(PROVIDER_METRO, o.getString("lineId")),
+                            headsign = o.optString("headsign"),
+                            patternId = nsId(PROVIDER_METRO, pid),
+                            scheduledUnix = at,
+                            estimatedUnix = null,
+                            observedUnix = null,
+                            predicted = false
+                        )
+                    }
                 }
             }
         }
