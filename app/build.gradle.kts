@@ -58,9 +58,8 @@ android {
         applicationId = "pt.carrismetropolitana.tracker"
         minSdk = 24
         targetSdk = 35
-        versionCode = 312
-        versionName = "3.0.8"
-
+        versionCode = 313
+        versionName = "3.0.9"
         // Only ARM phones ship here; one native copy instead of four keeps the APK ~33 MB smaller.
         ndk {
             abiFilters.add("arm64-v8a")
