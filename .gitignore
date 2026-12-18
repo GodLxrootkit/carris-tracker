@@ -7,7 +7,7 @@ local.properties
 keystore.properties
 *.jks
 *.keystore
-carris-tracker-debug.apk
+carris-tracker-*.apk
 .idea/
 *.iml
 .DS_Store
@@ -15,4 +15,3 @@ Thumbs.db
 captures/
 .externalNativeBuild/
 .cxx/
-carris-tracker-release.apk

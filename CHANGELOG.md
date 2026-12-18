@@ -2,6 +2,30 @@
 
 All notable changes to Carris Tracker. Dates are ISO-8601.
 
+## [3.0.10] – 2026-12-18
+
+A review pass over the 3D map, plus one APK per ARM ABI.
+
+### Changed
+
+- Releases publish two APKs, arm64-v8a and armeabi-v7a. The in-app updater picks the one the
+  phone can install. x86 builds are no longer shipped.
+- Bus numbers shrink as the map zooms out instead of overlapping at full size.
+
+### Fixed
+
+- The updater no longer offers an arm64 APK to a 32-bit phone.
+- The clock is read only where the selected-bus card needs it, so the map stops recomposing every
+  10 s.
+- Colours in `#RGB`, `#ARGB`, `#RRGGBB` and `#AARRGGBB` are normalised instead of being dropped.
+  Android puts alpha first; MapLibre follows CSS and puts it last.
+- The saved-stop sign's pointer sits exactly on the stop.
+- The first framing no longer centres on a stale last-known location.
+- Bus selection is cleared when the line filter changes.
+- The map forwards onLowMemory and restores its camera after process death.
+- The map style falls back to a bundled blank style when there is no network at startup, so local
+  routes and saved stops still draw.
+
 ## [3.0.9] – 2026-12-18
 
 ### Changed

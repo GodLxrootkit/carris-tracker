@@ -43,6 +43,14 @@ class MapFeaturesTest {
         assertEquals("#005EB8", safeColor("#005EB8"))
     }
 
+    /** Android takes alpha first; MapLibre follows CSS and takes it last. */
+    @Test
+    fun shortAndAlphaColorsAreNormalised() {
+        assertEquals("#FF0000", safeColor("#F00"))
+        assertEquals("#FF000080", safeColor("#80FF0000"))
+        assertEquals("#FF000088", safeColor("#8F00"))
+    }
+
     @Test
     fun lightLineColorsGetADarkGlyph() {
         assertEquals("#424242", glyphColorFor("#FFD100"))

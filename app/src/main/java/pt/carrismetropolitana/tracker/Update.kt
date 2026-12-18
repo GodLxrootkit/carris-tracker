@@ -64,7 +64,17 @@ object Update {
     const val EXPECTED_SIGNER =
         "4ddcf76febbdec158dc10a7e2c7c2b6d1286938a212db68d51f4abef5074687f"
 
-    private const val ASSET_NAME = "carris-tracker-release.apk"
+    private const val ASSET_ARM64 = "carris-tracker-release.apk"
+    private const val ASSET_ARM32 = "carris-tracker-armv7-release.apk"
+
+    /**
+     * Which published APK this device can install.
+     *
+     * Both builds carry the same version and signature; only the native library differs, and
+     * Android refuses an APK whose ABI the device does not have.
+     */
+    internal fun assetNameFor(abis: Array<String>): String =
+        if ("arm64-v8a" !in abis && "armeabi-v7a" in abis) ASSET_ARM32 else ASSET_ARM64
 
     /** `v2.2.0` and `2.2.0` both mean 2, 2, 0. Anything unparseable counts as 0. */
     internal fun versionTuple(v: String): List<Int> =
@@ -106,9 +116,10 @@ object Update {
                 if (tag.isEmpty()) return@runCatching UpdateLookup.Failed("resposta inesperada")
                 if (!isNewer(tag, currentVersion)) return@runCatching UpdateLookup.UpToDate
 
+                val assetName = assetNameFor(Build.SUPPORTED_ABIS)
                 val asset = json.getJSONArray("assets")
                     .let { arr -> (0 until arr.length()).map { arr.getJSONObject(it) } }
-                    .firstOrNull { it.optString("name") == ASSET_NAME }
+                    .firstOrNull { it.optString("name") == assetName }
                     ?: return@runCatching UpdateLookup.Failed("a release não tem o APK")
 
                 UpdateLookup.Found(
@@ -138,7 +149,7 @@ object Update {
     ): File = withContext(Dispatchers.IO) {
         val dir = File(context.filesDir, "updates").apply { mkdirs() }
         dir.listFiles()?.forEach { it.delete() }
-        val target = File(dir, ASSET_NAME)
+        val target = File(dir, "update.apk")
 
         val conn = URL(update.url).openConnection() as HttpURLConnection
         try {

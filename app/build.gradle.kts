@@ -60,9 +60,14 @@ android {
         targetSdk = 35
         versionCode = 313
         versionName = "3.0.9"
-        // Only ARM phones ship here; one native copy instead of four keeps the APK ~33 MB smaller.
-        ndk {
-            abiFilters.add("arm64-v8a")
+    }
+
+    // One APK per ARM ABI. x86 is emulator-only and is not shipped.
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a")
         }
     }
 
@@ -117,6 +122,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
 
+    // 11.x is the last MapLibre line built with Kotlin 2.0; 13.x needs Kotlin 2.2.
     implementation("org.maplibre.gl:android-sdk:11.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
@@ -216,7 +222,9 @@ tasks.register("copyApkToRoot") {
             .filter { it.isFile && it.extension == "apk" }
             .forEach { apk ->
                 val variant = if (apk.name.contains("release")) "release" else "debug"
-                val target = repoRoot.resolve("carris-tracker-$variant.apk")
+                val abi = listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+                    .firstOrNull { apk.name.contains(it) }
+                val target = repoRoot.resolve("carris-tracker-$variant${abi?.let { "-$it" } ?: ""}.apk")
                 apk.copyTo(target, overwrite = true)
                 logger.lifecycle("APK: ${target.absolutePath}")
             }

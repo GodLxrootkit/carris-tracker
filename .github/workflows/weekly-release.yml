@@ -109,7 +109,7 @@ jobs:
       - name: Unit and layout tests
         run: ./gradlew testDebugUnitTest --console=plain
 
-      - name: Build the signed release APK
+      - name: Build the signed release APKs
         env:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -121,7 +121,7 @@ jobs:
       # signing certificate against a fingerprint compiled into the app and deletes the file if it
       # does not match, so an APK signed with anything else would be rejected by every user. Catch
       # that here instead of shipping it.
-      - name: Verify the APK carries the expected certificate
+      - name: Verify both APKs carry the expected certificate
         run: |
           # Discovered rather than pinned: the runner's build-tools version changes, and a hardcoded
           # path is a release that silently stops working.
@@ -129,12 +129,18 @@ jobs:
           echo "using $BUILD_TOOLS"
           # Into RUNNER_TEMP, not the working tree: an untracked file left in the checkout makes
           # the `git pull --rebase` below refuse to run.
-          "$BUILD_TOOLS/apksigner" verify --print-certs \
-            app/build/outputs/apk/release/app-release.apk \
-            | tee "$RUNNER_TEMP/fingerprint.txt"
+          : > "$RUNNER_TEMP/fingerprint.txt"
+          for APK in \
+            app/build/outputs/apk/release/app-arm64-v8a-release.apk \
+            app/build/outputs/apk/release/app-armeabi-v7a-release.apk; do
+            echo "--- $APK"
+            "$BUILD_TOOLS/apksigner" verify --print-certs "$APK" \
+              | tee -a "$RUNNER_TEMP/fingerprint.txt"
+          done
           EXPECTED="4ddcf76febbdec158dc10a7e2c7c2b6d1286938a212db68d51f4abef5074687f"
-          if ! grep -qi "$EXPECTED" "$RUNNER_TEMP/fingerprint.txt"; then
-            echo "::error::APK is not signed with the expected certificate. Refusing to publish."
+          SIGNED=$(grep -ci "$EXPECTED" "$RUNNER_TEMP/fingerprint.txt")
+          if [ "$SIGNED" -lt 2 ]; then
+            echo "::error::An APK is not signed with the expected certificate. Refusing to publish."
             exit 1
           fi
 
@@ -190,15 +196,23 @@ jobs:
           Versao: \`$VERSION\` (codigo \`$CODE\`)
           Assinado com a mesma chave das versoes anteriores, por isso instala por cima sem desinstalar.
 
+          Este release tem dois APKs: \`carris-tracker-release.apk\` para ARM64 e
+          \`carris-tracker-armv7-release.apk\` para ARM 32-bit. A app descarrega o que o seu
+          telefone consegue instalar.
+
           Para instalar: Definicoes -> Procurar agora.
           EOF
-          # Upload under the name Update.ASSET_NAME looks for. Gradle's app-release.apk would
-          # otherwise reach users as "a release não tem o APK".
-          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/carris-tracker-release.apk"
+          # Names Update.assetNameFor looks for. Gradle's app-*-release.apk would otherwise
+          # reach users as "a release não tem o APK".
+          cp app/build/outputs/apk/release/app-arm64-v8a-release.apk \
+            "$RUNNER_TEMP/carris-tracker-release.apk"
+          cp app/build/outputs/apk/release/app-armeabi-v7a-release.apk \
+            "$RUNNER_TEMP/carris-tracker-armv7-release.apk"
           # Let the API create the tag. Pushing it through git has been rejected intermittently
           # by the remote even though the token has contents:write.
           gh release create "v$VERSION" \
             "$RUNNER_TEMP/carris-tracker-release.apk" \
+            "$RUNNER_TEMP/carris-tracker-armv7-release.apk" \
             --target "$(git rev-parse HEAD)" \
             --title "v$VERSION" \
             --latest \

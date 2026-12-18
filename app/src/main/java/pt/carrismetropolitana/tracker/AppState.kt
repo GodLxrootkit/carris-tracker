@@ -1,13 +1,16 @@
 package pt.carrismetropolitana.tracker
 
+import android.Manifest
 import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.BatteryManager
 import android.location.Location
 import android.location.LocationManager
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
@@ -995,9 +998,16 @@ private fun keepTracked(vehicles: List<Vehicle>): List<Vehicle> =
     }
 
     private fun lastKnownLocation(): Location? {
-        val lm = getApplication<Application>().getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val app = getApplication<Application>()
+        val granted =
+            ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!granted) return null
+
+        val lm = app.getSystemService(Context.LOCATION_SERVICE) as LocationManager
         val fallback = "passive"
         return listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, fallback)
+            // The permission can still be revoked between the check and the call.
             .mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
             .maxByOrNull { it.time }
     }

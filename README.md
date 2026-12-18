@@ -100,9 +100,10 @@ A interface está em português.
 
 ## Instalação
 
-Transfira `carris-tracker-release.apk` da
-[página de releases](https://github.com/GodLxrootkit/carris-tracker/releases) e abra o ficheiro.
-O Android pede uma vez autorização para instalar a partir dessa origem.
+Transfira da [página de releases](https://github.com/GodLxrootkit/carris-tracker/releases) o APK
+certo para o seu telefone - `carris-tracker-release.apk` para ARM64 ou
+`carris-tracker-armv7-release.apk` para ARM 32-bit - e abra o ficheiro. A atualização dentro da
+app escolhe o APK sozinha. O Android pede uma vez autorização para instalar a partir dessa origem.
 
 Requer Android 7.0 (API 24) ou mais recente. A instalação por cima de uma versão anterior
 funciona porque todas as versões são assinadas com a mesma chave; se a assinatura não

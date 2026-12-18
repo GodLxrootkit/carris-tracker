@@ -80,4 +80,17 @@ class UpdateVersionTest {
         assertTrue(Update.isNewer("2.2.0", ""))
         assertFalse(Update.isNewer("", "2.2.0"))
     }
+
+    /** The two published APKs differ only by ABI; the wrong one is refused by the installer. */
+    @Test
+    fun updateAssetMatchesTheDeviceAbi() {
+        assertEquals(
+            "carris-tracker-release.apk",
+            Update.assetNameFor(arrayOf("arm64-v8a", "armeabi-v7a"))
+        )
+        assertEquals(
+            "carris-tracker-armv7-release.apk",
+            Update.assetNameFor(arrayOf("armeabi-v7a", "armeabi"))
+        )
+    }
 }

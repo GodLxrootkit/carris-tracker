@@ -2,13 +2,18 @@ package pt.carrismetropolitana.tracker
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.ComponentCallbacks2
 import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.os.Bundle
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -49,6 +54,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -104,6 +110,18 @@ private const val METRO_INITIAL_ZOOM = 12.5
 /** Free, key-less vector tiles from OpenStreetMap data; its Liberty style ships 3D buildings. */
 private const val STYLE_URL = "https://tiles.openfreemap.org/styles/liberty"
 
+/**
+ * What the map opens with when there is no network at startup.
+ *
+ * A blank background instead of a failed style request: the app's own routes, saved stops and
+ * stations are local data and still draw on top. Glyphs are the same URL Liberty uses, so labels
+ * work if they were cached.
+ */
+private const val FALLBACK_STYLE =
+    """{"version":8,"glyphs":"https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",""" +
+        """"sources":{},"layers":[{"id":"background","type":"background",""" +
+        """"paint":{"background-color":"#E9E6E0"}}]}"""
+
 /** Tilted on open so the map reads as 3D without the user having to discover the gesture. */
 private const val INITIAL_PITCH = 50.0
 private const val INITIAL_BEARING = -20.0
@@ -158,7 +176,6 @@ private const val VEHICLES_STOP = "vehicles-stop"
 @Composable
 fun MapScreen(state: AppState, padding: PaddingValues, network: String = "carris") {
     val context = LocalContext.current
-    val now by state.now.collectAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val allLines by state.lines.collectAsState()
@@ -176,11 +193,15 @@ fun MapScreen(state: AppState, padding: PaddingValues, network: String = "carris
      * Metro's asset has stations and line colours but no shapes, so the map draws the compact
      * network from the station coordinates themselves. Other networks already have geometry.
      */
+    // Lint cannot see the assignment inside the branches; the producer sets value in both.
+    @Suppress("ProduceStateDoesNotAssignValue")
     val metroStations by produceState(emptyList<StopInfo>(), network, lines) {
-        value = if (network != PROVIDER_METRO) emptyList() else {
+        if (network != PROVIDER_METRO) {
+            value = emptyList()
+        } else {
             MetroGtfs.ensureLoaded(context)
             val trackedIds = lines.map { it.id }.toSet()
-            MetroGtfs.stops().filter { station -> station.lineIds.any { it in trackedIds } }
+            value = MetroGtfs.stops().filter { station -> station.lineIds.any { it in trackedIds } }
         }
     }
 
@@ -199,6 +220,9 @@ fun MapScreen(state: AppState, padding: PaddingValues, network: String = "carris
     }
     var selectedId by remember { mutableStateOf<String?>(null) }
     val selected = remember(vehicles, selectedId) { vehicles.firstOrNull { it.id == selectedId } }
+
+    // A card for a bus that the new filter no longer draws would be confusing.
+    LaunchedEffect(filter) { selectedId = null }
 
     var hasLocationPermission by remember {
         mutableStateOf(
@@ -227,6 +251,7 @@ fun MapScreen(state: AppState, padding: PaddingValues, network: String = "carris
     var mapStyle by remember { mutableStateOf<Style?>(null) }
     var framedOnce by remember { mutableStateOf(false) }
     var userMovedCamera by remember { mutableStateOf(false) }
+    var savedMapState by rememberSaveable { mutableStateOf<Bundle?>(null) }
 
     val visibleVehicles = remember(vehicles, filter, filterIds) {
         if (filter == null) vehicles else vehicles.filter { it.lineId in filterIds }
@@ -261,9 +286,22 @@ fun MapScreen(state: AppState, padding: PaddingValues, network: String = "carris
      */
     LaunchedEffect(Unit) { state.ensureAllStops() }
 
+    val lowMemory = remember(mapView) {
+        object : ComponentCallbacks2 {
+            override fun onLowMemory() = mapView.onLowMemory()
+
+            @Suppress("DEPRECATION")
+            override fun onTrimMemory(level: Int) {
+                if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) mapView.onLowMemory()
+            }
+            override fun onConfigurationChanged(newConfig: Configuration) = Unit
+        }
+    }
+
     DisposableEffect(lifecycleOwner, mapView) {
-        mapView.onCreate(null)
+        mapView.onCreate(savedMapState)
         mapView.onStart()
+        context.applicationContext.registerComponentCallbacks(lowMemory)
         // The observer is added while the activity is already resumed, so it will not receive
         // that first ON_RESUME; later ones come from the observer alone.
         if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
@@ -272,13 +310,20 @@ fun MapScreen(state: AppState, padding: PaddingValues, network: String = "carris
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> mapView.onResume()
-                Lifecycle.Event.ON_PAUSE -> mapView.onPause()
+                Lifecycle.Event.ON_PAUSE -> {
+                    mapView.onPause()
+                    // Saved on pause, which runs before the activity saves its state.
+                    val out = Bundle()
+                    mapView.onSaveInstanceState(out)
+                    savedMapState = out
+                }
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            context.applicationContext.unregisterComponentCallbacks(lowMemory)
             mapView.onPause()
             mapView.onStop()
             mapView.onDestroy()
@@ -300,7 +345,12 @@ fun MapScreen(state: AppState, padding: PaddingValues, network: String = "carris
                 .bearing(INITIAL_BEARING)
                 .build()
 
-            map.setStyle(Style.Builder().fromUri(STYLE_URL)) { style ->
+            val styleBuilder = if (hasNetwork(context)) {
+                Style.Builder().fromUri(STYLE_URL)
+            } else {
+                Style.Builder().fromJson(FALLBACK_STYLE)
+            }
+            map.setStyle(styleBuilder) { style ->
                 style.addOverlayLayers(density)
                 mapStyle = style
             }
@@ -342,22 +392,18 @@ fun MapScreen(state: AppState, padding: PaddingValues, network: String = "carris
         if (hasLocationPermission) map.enableLocation(context, style)
     }
 
-    /** Frame something sensible once: the user's location first, then their saved stops. */
-    LaunchedEffect(mapStyle, mapLibreMap, savedPoints, hasLocationPermission, userMovedCamera) {
+    /**
+     * Frame the saved stops once, unless the user has already moved the map.
+     *
+     * Deliberately not the last known location: on a cold start that fix can be minutes old and
+     * would centre the map where the user was. The location button uses the live component.
+     */
+    LaunchedEffect(mapStyle, mapLibreMap, savedPoints, userMovedCamera) {
         if (framedOnce || userMovedCamera || mapStyle == null) return@LaunchedEffect
         val map = mapLibreMap ?: return@LaunchedEffect
-        val fix = if (hasLocationPermission) map.lastKnownFix() else null
-        when {
-            fix != null -> {
-                map.animateCamera(
-                    CameraUpdateFactory.newLatLngZoom(LatLng(fix.latitude, fix.longitude), INITIAL_ZOOM)
-                )
-                framedOnce = true
-            }
-            savedPoints.isNotEmpty() -> {
-                map.fitTo(savedPoints, SAVED_STOPS_ZOOM)
-                framedOnce = true
-            }
+        if (savedPoints.isNotEmpty()) {
+            map.fitTo(savedPoints, SAVED_STOPS_ZOOM)
+            framedOnce = true
         }
     }
 
@@ -506,6 +552,9 @@ fun MapScreen(state: AppState, padding: PaddingValues, network: String = "carris
             }
 
             selected?.let { bus ->
+                // Collected here, not at the top of the screen: the clock is only needed for
+                // this card, and reading it higher up recomposed the whole map every tick.
+                val now by state.now.collectAsState()
                 VehicleCard(
                     vehicle = bus,
                     lineColor = lines.find { it.id == bus.lineId }?.color ?: "#888888",
@@ -518,6 +567,13 @@ fun MapScreen(state: AppState, padding: PaddingValues, network: String = "carris
             }
         }
     }
+}
+
+private fun hasNetwork(context: android.content.Context): Boolean {
+    val cm = context.getSystemService(ConnectivityManager::class.java) ?: return true
+    val network = cm.activeNetwork ?: return false
+    val caps = cm.getNetworkCapabilities(network) ?: return false
+    return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
 }
 
 /**
@@ -610,7 +666,14 @@ private fun Style.addOverlayLayers(density: Float) {
         SymbolLayer(VEHICLES_LABEL, VEHICLES_SOURCE).withProperties(
             PropertyFactory.textField(Expression.get("label")),
             PropertyFactory.textFont(MAP_FONT),
-            PropertyFactory.textSize(9f),
+            // Still shown at every zoom, but smaller when far out so the numbers overlap less.
+            PropertyFactory.textSize(
+                Expression.interpolate(
+                    Expression.linear(), Expression.zoom(),
+                    Expression.stop(12, 7f),
+                    Expression.stop(15, 9f)
+                )
+            ),
             PropertyFactory.textColor("#FFFFFF"),
             PropertyFactory.textHaloColor("#000000"),
             PropertyFactory.textHaloWidth(1f),
@@ -650,12 +713,14 @@ private fun savedStopIcon(density: Float): Bitmap {
     val pad = 2f * density
 
     val width = (halfW * 2 + pad * 2).toInt()
-    val height = (halfH * 2 + pointerH + pad * 2).toInt()
+    // No bottom padding: the layer anchors the bitmap's bottom at the stop, so the pointer tip
+    // must be exactly on that edge.
+    val height = (halfH * 2 + pointerH + pad).toInt()
     val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
 
     val cx = width / 2f
-    val tipY = height - pad
+    val tipY = height.toFloat()
     val signBottom = tipY - pointerH
     val signTop = signBottom - halfH * 2
 
@@ -715,11 +780,21 @@ private fun Style.setFeatures(sourceId: String, features: List<Feature>) {
     getSourceAs<GeoJsonSource>(sourceId)?.setGeoJson(FeatureCollection.fromFeatures(features))
 }
 
-private val HEX_COLOR = Regex("^#[0-9a-fA-F]{6}$")
+private val HEX_DIGITS = Regex("^[0-9a-fA-F]+$")
 
-/** MapLibre parses colours at render time; one bad API value would drop that feature. */
-internal fun safeColor(color: String?): String =
-    if (color != null && HEX_COLOR.matches(color)) color else FALLBACK_COLOR
+/**
+ * Normalises an Android colour to the CSS form MapLibre understands, or grey.
+ *
+ * Android accepts `#RGB`, `#ARGB`, `#RRGGBB` and `#AARRGGBB`, with alpha **first**. MapLibre
+ * follows CSS, where alpha is **last**, so the 4- and 8-digit forms are reordered rather than
+ * passed through. One bad API value would otherwise drop that feature at render time.
+ */
+internal fun safeColor(color: String?): String {
+    val hex = color?.trim()?.removePrefix("#") ?: return FALLBACK_COLOR
+    if (hex.length !in setOf(3, 4, 6, 8) || !HEX_DIGITS.matches(hex)) return FALLBACK_COLOR
+    val full = if (hex.length <= 4) hex.map { "$it$it" }.joinToString("") else hex
+    return if (full.length == 8) "#" + full.substring(2) + full.substring(0, 2) else "#$full"
+}
 
 /** A dark glyph for light line colours, white otherwise. */
 internal fun glyphColorFor(color: String): String {
